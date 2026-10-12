@@ -22,6 +22,18 @@ $WipeRepoArtifacts      = $true   # bin / obj / .vs / _ReSharper* under $GitRoot
 $WipeUserFiles          = $true   # *.user / *.suo / *.cache under $GitRoot
 $RunGitClean            = $false  # git clean -xfd per repo (destructive)
 
+# Repository scratch output (untracked/ignored only; tracked files are preserved)
+$WipeRepoTempFiles      = $true
+# These names are conventions, not proof that Codex created the files.
+$RepoTempDirectories   = @(
+    'artifacts', '.artifacts', '_artifacts',
+    'tmp', '.tmp', '_tmp',
+    'temp', '.temp', '_temp',
+    '.codex-tmp', '.codex-temp', '.codex-artifacts',
+    '.playwright-cli', 'playwright-report', 'test-results'
+)
+$RepoTempFilePatterns  = @('*.tmp', '*.temp')
+
 # .NET / NuGet
 $WipeNuGet              = $true   # dotnet nuget locals + ~/.dotnet/store + tool store
 $WipeWorkloadCaches     = $true   # dotnet workload clean --all
@@ -252,6 +264,10 @@ function Get-GitRepoRoots {
     }
 
     return @(
+        if (Test-Path -LiteralPath (Join-Path $Root '.git')) {
+            (Get-Item -LiteralPath $Root).FullName
+        }
+
         Get-ChildItem -Path $Root -Directory -Recurse -Force -ErrorAction SilentlyContinue |
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') } |
             Select-Object -ExpandProperty FullName
@@ -344,6 +360,33 @@ if ($WipeRepoArtifacts) {
         'TestResults*',
         'node_modules'
     )
+    }
+}
+
+# ── REPOSITORY TEMP / CODEX SCRATCH OUTPUT ───────────────────────────
+
+if ($WipeRepoTempFiles) {
+    Invoke-Safe "Cleaning untracked repo temp / Codex scratch output under $GitRoot..." {
+        $pathspecs = @(
+            foreach ($directory in $RepoTempDirectories) {
+                ":(glob)**/$directory/**"
+            }
+
+            foreach ($pattern in $RepoTempFilePatterns) {
+                ":(glob)**/$pattern"
+            }
+        )
+
+        # An empty pathspec list would clean the entire repository.
+        if ($pathspecs.Count -gt 0) {
+            foreach ($repo in Get-GitRepoRoots -Root $GitRoot) {
+                # One -f preserves nested repositories; -x includes ignored scratch output.
+                & git -C $repo clean -fdx -- @pathspecs
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Repository temp cleanup failed for: $repo (exit code $LASTEXITCODE)"
+                }
+            }
+        }
     }
 }
 
